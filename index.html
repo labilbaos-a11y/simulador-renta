@@ -478,7 +478,7 @@
     #informe .p-lista li { margin-bottom: 4mm; }
     #informe .graf svg { max-height: 82mm; }
     #informe .graf .eje { font-size: 15px; }
-    #informe .graf .lbl-prop { font-size: 16px; }
+    #informe .graf .lbl-prop, #informe .graf .lbl-afp { font-size: 16px; }
     #informe .nw { white-space: nowrap; }
     #informe .p-comp td { padding: 2mm 0; }
     #informe .p-op .graf svg { max-height: 68mm; }
@@ -504,6 +504,7 @@
   .graf .lin { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .graf .lin.prop { stroke: var(--teal); stroke-width: 3; }
   .graf .lbl-prop { font-size: 11.5px; font-weight: 650; fill: var(--ink); }
+  .graf .lbl-afp { font-size: 11.5px; fill: var(--ink-2); }
   .graf .cruz { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 3 3; }
   .graf .tip {
     position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line);
@@ -1535,8 +1536,7 @@
     pintarCosto(A, B, hayProp);
     pintarBonos(A, B, hayProp, p);
     pintarProyeccion(A, B, hayProp);
-    pintarAfp(B, hayProp);
-    ultimoB = B;
+    pintarAfp(B, hayProp, p);
     pintarResumen(A, B, hayProp, p);
     pintarRegimen(A, B, hayProp, p);
     pintarAnual(A.a, honAnual, p);
@@ -1978,7 +1978,7 @@
       (S.sexo === "M" ? "RV-M-2020" : S.sexo === "H" ? "CB-H-2020" : "CB-H-2020 / RV-M-2020") + " y tasa de " + String(dec(el.tasaRP) || TITRP).replace(".", ",") +
       "% (Superintendencia de Pensiones); se recalcula cada año";
   }
-  function pintarAfp(B, hayProp) {
+  function pintarAfp(B, hayProp, p) {
     var ed = edades();
     if (!ed || ed.error || !hayProp || B.aporte <= 0) {
       el.hdAfp.textContent = "";
@@ -1996,35 +1996,36 @@
       el.notaAfp.innerHTML = '<p class="empty">Asigna porcentajes en la distribución de la propuesta para compararla con la AFP.</p>';
       return;
     }
-    var prop = acumular(B.aporte, mB.mezcla, dec(el.costoProd), n, B.esporadico).total;
-
-    var h = '<thead><tr><th></th><th>Saldo al retiro</th><th>Pensión / mes</th><th>vs propuesta</th></tr></thead><tbody>';
-    h += '<tr class="total"><td>Propuesta<small class="afp-tasa">' + etiquetaMezcla(mB) + '</small></td>' +
-      '<td class="n">' + $(prop) + '</td><td class="n">' + pensionTxt(prop) + '</td><td class="n">—</td></tr>';
-    var eq = equivalentesAfp(mB.perfil, B, n);
-    el.hdAfp.textContent = "perfil " + PERFIL_SING[mB.perfil] + " → Fondo " + FONDO_EQUIV[mB.perfil];
-    eq.forEach(function (x) {
-      var f = x.f, saldo = x.saldo;
+    var be = beneficio(B, p), cmp = comparacion(B, mB, n, dec(el.costoProd), be.ganaB), prop = cmp.prop.saldo;
+    var fila = function (nombre, detalle, saldo, cls) {
       var dif = prop - saldo;
-      var tuya = f.afp !== "SISTEMA";
-      h += '<tr class="rule' + (tuya ? " tuya" : "") + '"><td class="sub">' + f.nom +
-        '<small class="afp-tasa">' + pct(tasaNeta(f) / 100, 2) + ' real</small></td>' +
+      return '<tr class="rule' + (cls ? " " + cls : "") + '"><td class="sub">' + nombre + '<small class="afp-tasa">' + detalle + '</small></td>' +
         '<td class="n">' + $(saldo) + '</td><td class="n">' + pensionTxt(saldo) + '</td>' +
         '<td class="n ' + (dif >= 0 ? "posv" : "neg") + '">' + (dif >= 0 ? "+" : "−") + $(Math.abs(dif)) + '</td></tr>';
+    };
+    var h = '<thead><tr><th></th><th>Saldo al retiro</th><th>Pensión / mes</th><th>vs propuesta</th></tr></thead><tbody>';
+    h += '<tr class="total"><td>Propuesta' + (B.seguroDentro > 0 ? " + seguro de vida" : "") + '<small class="afp-tasa">' + etiquetaMezcla(mB) + '</small></td>' +
+      '<td class="n">' + $(prop) + '</td><td class="n">' + pensionTxt(prop) + '</td><td class="n">—</td></tr>';
+    el.hdAfp.textContent = "perfil " + PERFIL_SING[mB.perfil] + " → Fondo " + FONDO_EQUIV[mB.perfil];
+    cmp.afp.forEach(function (x) {
+      var tasa = pct(tasaNeta(x.f) / 100, 2) + " real";
+      h += fila(nomAfp(x.f) + ", mismo bolsillo", tasa + " · los " + $(B.apvTotal) + " completos, sin seguro", x.bolsillo.saldo, x.f.afp !== "SISTEMA" ? "tuya" : "");
+      if (x.f.afp !== "SISTEMA" && B.seguroDentro > 0) h += fila(nomAfp(x.f) + ", mismo ahorro", tasa + " · solo los " + $(B.aporte) + " que se ahorran", x.ahorro.saldo);
     });
     el.tablaAfp.innerHTML = h + "</tbody>";
     el.notaAfp.innerHTML = '<p class="note">La propuesta es de perfil <b>' + PERFIL_SING[mB.perfil] + '</b> (volatilidad promedio de su mezcla), ' +
       'así que se compara con el <b>Fondo ' + FONDO_EQUIV[mB.perfil] + '</b> de la AFP: agresivo con A, moderado con C, conservador con E. ' +
-      periodoAfp + 'Mismo aporte mensual (' + $(B.aporte) + ') y mismos años en cada alternativa. ' +
-      'La columna «vs propuesta» es cuánto más (verde) o menos (rojo) junta la propuesta que ese fondo. ' +
+      periodoAfp + '<b>Mismo bolsillo:</b> el aporte total de ' + $(B.apvTotal) + ' al mes en la AFP, sin seguro de vida. ' +
+      (B.seguroDentro > 0 ? '<b>Mismo ahorro:</b> solo los ' + $(B.aporte) + ' que en la propuesta se ahorran. ' : "") +
+      (be.ganaB ? "" : 'Todas las alternativas suman el bono del Estado del régimen A sobre lo que depositan. ') +
+      'La columna «vs propuesta» es cuánto más (verde) o menos (rojo) junta la propuesta. ' +
       'Los fondos de AFP van netos de la comisión de APV (0,6% anual); la propuesta, del costo del producto. ' +
       'Pensión: ' + pensionMetodo() + ', en pesos de hoy.</p>';
   }
 
   /* ---------------- Resumen final ----------------
-     Texto para pegar en un correo o WhatsApp y un gráfico del saldo año a año: la
-     propuesta contra los cinco fondos de la AFP del titular, con el mismo aporte. */
-  var ultimoB = null;
+     Texto para pegar en un correo o WhatsApp, PDF y gráfico del saldo año a año: la propuesta
+     contra la AFP del titular en el fondo de igual perfil, con el mismo aporte. */
   /* Se compara perfil con perfil: agresivo contra Fondo A, moderado contra C, conservador contra E. */
   var FONDO_EQUIV = ["E", "C", "A"];
   var PERFIL_SING = ["conservador", "moderado", "agresivo"];
@@ -2032,15 +2033,40 @@
     var a = ((el.afp.options[el.afp.selectedIndex] || {}).text || "").split(" ")[0].toUpperCase();
     return AFP_NOMBRES[a] ? a : "SISTEMA";
   }
-  // El fondo equivalente de la AFP del titular y del promedio del sistema, con su saldo al retiro.
-  function equivalentesAfp(perfil, B, n, extraMes) {
-    var t = FONDO_EQUIV[perfil], afps = suAfp() === "SISTEMA" ? ["SISTEMA"] : [suAfp(), "SISTEMA"];
-    return afps.map(function (a) {
-      var f = buscarFondo(a + "-" + t);
-      return { f: f, saldo: acumular(B.aporte + (extraMes || 0), [{ id: f.id, tasa: tasaNeta(f), peso: 1 }], 0, n, B.esporadico).total };
-    });
+  /* Propuesta contra la AFP con la misma plata. La tarjeta, el texto, el PDF, el gráfico y las
+     opciones salen todos de aquí, para que sus cifras cuadren.
+     · Propuesta: el ahorro (aporte menos la prima del seguro) en los fondos elegidos.
+     · AFP, mismo bolsillo: el aporte total completo en el fondo de igual perfil, sin seguro de vida.
+     · AFP, mismo ahorro: solo la parte que en la propuesta se ahorra.
+     En el régimen A cada alternativa suma su bono del Estado: 15% de lo que se deposita en APV, con
+     tope de 6 UTM al año. La prima va dentro del APV, así que en la propuesta la base es el aporte total. */
+  function bonoAnual(depositoMes) { return Math.min(0.15 * depositoMes * 12, 6 * UTM); }
+  function comparacion(B, mB, n, costo, ganaB) {
+    var bono = function (dep) { return ganaB ? 0 : bonoAnual(dep) / 12; };
+    var linea = function (aporte, mezcla, c) {
+      return { aporte: aporte, mezcla: mezcla, costo: c, saldo: acumular(aporte, mezcla, c, n, B.esporadico).total };
+    };
+    var t = FONDO_EQUIV[mB.perfil], afps = suAfp() === "SISTEMA" ? ["SISTEMA"] : [suAfp(), "SISTEMA"];
+    return {
+      n: n, esporadico: B.esporadico, total: B.apvTotal, seguro: B.seguroDentro, ganaB: ganaB,
+      prop: linea(B.aporte + bono(B.apvTotal), mB.mezcla, costo),
+      afp: afps.map(function (a) {
+        var f = buscarFondo(a + "-" + t), m = [{ id: f.id, tasa: tasaNeta(f), peso: 1 }];
+        return { f: f, bolsillo: linea(B.apvTotal + bono(B.apvTotal), m, 0), ahorro: linea(B.aporte + bono(B.aporte), m, 0) };
+      })
+    };
   }
-  var GRIS_AFP = [1, .82, .66, .52, .4];   // opacidad del gris: A el más marcado, E el más suave
+  // Régimen que conviene: el mismo criterio que la tarjeta «Régimen recomendado».
+  function beneficio(B, p) {
+    var conB = escenario(B.m.bruto, B.aporte, B.seguroDentro, B.seguroFuera, B.esporadico, "B", 0, p);
+    var rebajaMes = conB.rebaja, ahorroB = rebajaMes * 12, bonoA = bonoAnual(B.apvTotal);
+    return { rebajaMes: rebajaMes, ahorroB: ahorroB, bonoA: bonoA, ganaB: ahorroB >= bonoA };
+  }
+  // "Tu AFP Provida Fondo A" o "Promedio AFP Fondo A".
+  function nomAfp(f) {
+    var t = f.id.split("-")[1];
+    return f.afp === "SISTEMA" ? "Promedio AFP Fondo " + t : "Tu AFP " + AFP_NOMBRES[f.afp] + " Fondo " + t;
+  }
 
   function saldoPorAnio(aporte, mezcla, costo, n, esporadico) {
     var pts = [], tope = Math.ceil(n);
@@ -2058,11 +2084,6 @@
     }
     return (lo + hi) / 2;
   }
-  // "Rentabilidad Fondo A AFP Cuprum" o "Rentabilidad Fondo A promedio AFP": deja claro contra qué se compara.
-  function nomAfpGraf(f) {
-    var t = f.id.split("-")[1];
-    return "Rentabilidad Fondo " + t + (f.afp === "SISTEMA" ? " promedio AFP" : " AFP " + AFP_NOMBRES[f.afp]);
-  }
   function mm(v) { return "$" + (v / 1e6).toFixed(1).replace(".", ",") + " MM"; }
 
   function pintarResumen(A, B, hayProp, p) {
@@ -2078,20 +2099,20 @@
     }
     var n = ed.aniosRestantes, costo = dec(el.costoProd);
 
-    // Régimen: el mismo criterio que la tarjeta «Régimen recomendado».
-    var conB = escenario(B.m.bruto, B.aporte, B.seguroDentro, B.seguroFuera, B.esporadico, "B", 0, p);
-    var rebajaMes = conB.rebaja, ahorroB = rebajaMes * 12;
-    var bonoA = Math.min(0.15 * B.apvTotal * 12, 6 * UTM);
-    var ganaB = ahorroB >= bonoA;
-    var saldo = acumular(B.aporte, mB.mezcla, costo, n, B.esporadico).total;
-    var saldoA = acumular(B.aporte + bonoA / 12, mB.mezcla, costo, n, B.esporadico).total;
-
-    // En el régimen A el bono del Estado entra al fondo, también si el ahorro estuviera en la AFP.
-    var afp = equivalentesAfp(mB.perfil, B, n, ganaB ? 0 : bonoA / 12);
-    var proyectado = ganaB ? saldo : saldoA;
-    var rEq = tasaEquivalente(B.aporte, n, B.esporadico, saldo);
+    var be = beneficio(B, p), rebajaMes = be.rebajaMes, ahorroB = be.ahorroB, bonoA = be.bonoA, ganaB = be.ganaB;
+    var cmp = comparacion(B, mB, n, costo, ganaB), afp = cmp.afp, proyectado = cmp.prop.saldo;
+    // La rentabilidad de la mezcla se mide sin el bono, para que no la infle.
+    var rEq = tasaEquivalente(B.aporte, n, B.esporadico, acumular(B.aporte, mB.mezcla, costo, n, B.esporadico).total);
     var mesesN = Math.round(n * 12), aniosN = Math.floor(mesesN / 12), mesesR = mesesN % 12;
-    var aportado = B.aporte * mesesN + B.esporadico * aniosN;
+    // Lo que sale del bolsillo en todo el plazo, y cuánto de eso va al ahorro y cuánto al seguro.
+    var aportado = B.apvTotal * mesesN + B.esporadico * aniosN;
+    var aAhorro = B.aporte * mesesN + B.esporadico * aniosN, aSeguro = B.seguroDentro * mesesN;
+    var bonoTotal = ganaB ? 0 : bonoA * n;
+    var desglose = B.seguroDentro > 0 ? mm(aAhorro) + " a tu ahorro y " + mm(aSeguro) + " a tu seguro de vida" : "";
+    var capUf = dec(el.capitalSeg), cober = el.coberturasSeg.value.trim();
+    var seguroTxt = capUf > 0 ? "seguro de vida por " + nf.format(capUf) + " UF (" + mm(capUf * p.uf) + " hoy)" : "seguro de vida incluido";
+    var bol = afp[0].bolsillo, quien = afp[0].f.afp === "SISTEMA" ? "el promedio de las AFP" : "tu AFP " + AFP_NOMBRES[afp[0].f.afp];
+    var ganaProp = proyectado >= bol.saldo;
     var plazo = aniosN + " años" + (mesesR ? " y " + mesesR + (mesesR === 1 ? " mes" : " meses") : "");
 
     // De dónde sale la rentabilidad de cada fondo, dicho en simple.
@@ -2118,28 +2139,25 @@
       L.push("Beneficio tributario (régimen B): pagas " + $(rebajaMes) + " menos de impuesto al mes (" + $(ahorroB) + " al año). " +
         "El costo real para ti es " + $(B.apvTotal - rebajaMes) + " al mes.");
     } else {
-      L.push("Beneficio tributario (régimen A): el Estado agrega " + $(bonoA) + " al año a tu fondo (15% de lo que ahorras, con tope de 6 UTM).");
+      L.push("Beneficio tributario (régimen A): el Estado agrega " + $(bonoA) + " al año a tu fondo (15% de tu aporte, con tope de 6 UTM al año).");
     }
     L.push("");
     L.push("Dónde se invierte (perfil " + PERFIL_SING[mB.perfil] + "):");
     mB.mezcla.forEach(function (m) { L.push("· " + Math.round(m.peso * 100) + "% " + m.nom + ": " + base(m)); });
     L.push("");
     L.push("Proyección a tus " + ed.retiro + " años (" + plazo + " de ahorro), en pesos de hoy:");
-    L.push("· Habrás aportado " + mm(aportado) + (ganaB ? "" : " y el Estado " + mm(bonoA * n)));
+    L.push("· Aportas " + mm(aportado) + (desglose ? ": " + desglose : "") + (ganaB ? "" : ". El Estado suma " + mm(bonoTotal)));
     L.push("· Saldo proyectado: " + mm(proyectado) + ", si la mezcla rinde en promedio " + pct(rEq, 2) + " real al año" +
       (costo > 0 ? " (ya descontado el costo del producto)" : ""));
     L.push("· Pensión estimada: " + pensionTxt(proyectado, true) + " (" + pensionMetodo() + ")");
     L.push("· Al jubilar, el APV se puede traspasar a tu cuenta de la AFP para aumentar la pensión; esa pensión paga impuesto único cuando se recibe.");
     L.push("");
-    var tuya = afp[0];
-    L.push("Comparado con " + (tuya.f.afp === "SISTEMA" ? "el promedio de las AFP" : "tu AFP " + AFP_NOMBRES[tuya.f.afp]) +
-      " en el Fondo " + FONDO_EQUIV[mB.perfil] + " (mismo perfil y mismo aporte):");
-    L.push("· Rentabilidad: " + pct(tasaNeta(tuya.f) / 100, 2) + " real al año, promedio de los últimos 5 años (" +
-      fechaCorta(AFP_DATOS.desde) + " a " + fechaCorta(AFP_DATOS.hasta) + "), después de la comisión de APV");
-    L.push("· Saldo proyectado: " + mm(tuya.saldo) + ". Diferencia a favor de " +
-      (proyectado >= tuya.saldo ? "la propuesta: " + mm(proyectado - tuya.saldo) : "la AFP: " + mm(tuya.saldo - proyectado)));
+    L.push("Comparado con " + quien + " en el Fondo " + FONDO_EQUIV[mB.perfil] + " (mismo perfil), con los mismos " + $(B.apvTotal) + " al mes:");
+    L.push("· En " + quien + (ganaB ? "" : ", con el bono del Estado") + ": " + mm(bol.saldo) + (B.seguroDentro > 0 ? ", sin seguro de vida" : "") +
+      ". Rinde " + pct(tasaNeta(afp[0].f) / 100, 2) + " real al año, promedio de los últimos 5 años (" +
+      fechaCorta(AFP_DATOS.desde) + " a " + fechaCorta(AFP_DATOS.hasta) + "), después de la comisión de APV.");
+    L.push("· Con nuestra propuesta: " + mm(proyectado) + (B.seguroDentro > 0 ? " + " + seguroTxt : "") + ".");
     L.push("");
-    var capUf = dec(el.capitalSeg), cober = el.coberturasSeg.value.trim();
     if (B.seguroDentro > 0) {
       L.push("Tu seguro de vida: prima de " + String(dec(el.seguroApv)).replace(".", ",") + " UF al mes (" + $(B.seguroDentro) + ")" +
         (capUf > 0 ? ", capital asegurado de " + nf.format(capUf) + " UF (" + mm(capUf * p.uf) + " hoy)." : "."));
@@ -2161,7 +2179,6 @@
       return '<section class="p-pag' + (clase ? " " + clase : "") + '"><div class="p-eyebrow">' + eyebrow + '</div><h2>' + titulo + '</h2>' + cuerpo + pie + '</section>';
     };
     var I = "";
-    var tuyaP = afp[0];
     var nombre = el.nombreCli.value.trim();
     // 1. Portada
     I += '<section class="p-pag p-portada"><div class="p-eyebrow">Propuesta de ahorro previsional voluntario</div>' +
@@ -2179,10 +2196,10 @@
         tile("Aporte mensual", $(B.apvTotal), B.seguroDentro > 0 ? $(B.aporte) + " ahorro + " + $(B.seguroDentro) + " seguro" : "") +
         (ganaB
           ? tile("Menos impuesto", $(rebajaMes), "al mes · " + $(ahorroB) + " al año") + tile("Costo real para ti", $(B.apvTotal - rebajaMes), "al mes")
-          : tile("Bono del Estado", $(bonoA), "al año, 15% del ahorro con tope de 6 UTM") + tile("Te cuesta", $(B.apvTotal), "al mes")) +
+          : tile("Bono del Estado", $(bonoA), "al año, 15% de tu aporte con tope de 6 UTM") + tile("Te cuesta", $(B.apvTotal), "al mes")) +
       '</div><p class="p-txt">Tu tramo de impuesto aproximado es <b>' + tramoTxt + '</b>. ' + (ganaB
         ? "Con el <b>régimen B</b>, el aporte se descuenta de tu sueldo antes de calcular el impuesto: pagas menos impuesto todos los meses."
-        : "Con el <b>régimen A</b>, el Estado deposita un bono del 15% de lo que ahorras directo en tu fondo, cada año.") + '</p>');
+        : "Con el <b>régimen A</b>, el Estado deposita cada año en tu fondo un bono del 15% de lo que aportas al APV.") + '</p>');
     // 3. Inversión
     I += pagina("Dónde se invierte", "Perfil " + PERFIL_SING[mB.perfil],
       '<table class="p-t"><tr class="hd"><td>Fondo</td><td class="n">%</td><td>Rentabilidad real y período</td></tr>' +
@@ -2193,19 +2210,29 @@
     // 4. Proyección
     I += pagina("Proyección a los " + ed.retiro + " años", "Podrías juntar " + mm(proyectado),
       '<div class="p-tiles">' +
-        tile("Habrás aportado", mm(aportado), plazo) +
+        tile("Aportas en total", mm(aportado), desglose ? mm(aAhorro) + " ahorro + " + mm(aSeguro) + " seguro de vida" : plazo) +
         tile("Rentabilidad promedio", pct(rEq, 2), "real al año, todo el plazo") +
         tile("Pensión estimada", pensionTxt(proyectado), "al mes, retiro programado según la ley") +
-      '</div>' + grafico(mB, afp, n, costo, ed, 900));
+      '</div>' + grafico(cmp, ed, 900));
     // 5. Comparativo AFP
-    I += pagina("Comparado con tu AFP", (proyectado >= tuyaP.saldo ? mm(proyectado - tuyaP.saldo) + " más que " : mm(tuyaP.saldo - proyectado) + " menos que ") + esc(tuyaP.f.nom),
-      '<table class="p-t"><tr class="hd"><td>Mismo aporte, mismo perfil</td><td class="n">Rentabilidad real</td><td class="n">Saldo a los ' + ed.retiro + '</td></tr>' +
-      '<tr class="tot"><td><b>Propuesta</b></td><td class="n">' + pct(rEq, 2) + '</td><td class="n"><b>' + mm(proyectado) + '</b></td></tr>' +
-      afp.map(function (x) {
-        return '<tr><td>' + esc(x.f.nom) + '</td><td class="n">' + pct(tasaNeta(x.f) / 100, 2) + '</td><td class="n">' + mm(x.saldo) + '</td></tr>';
-      }).join("") + '</table>' +
-      '<p class="p-txt">Se compara con el <b>Fondo ' + FONDO_EQUIV[mB.perfil] + '</b>, el de riesgo parecido a la propuesta. AFP: promedio de los últimos 5 años (<span class="nw">' +
-      fechaCorta(AFP_DATOS.desde) + '</span> a <span class="nw">' + fechaCorta(AFP_DATOS.hasta) + '</span>), datos de la Superintendencia de Pensiones, después de la comisión de APV.</p>');
+    // Nunca "X más que tu AFP" si con el mismo bolsillo la AFP junta más: ahí lo que suma la propuesta es la protección.
+    I += pagina("Comparado con tu AFP, con el mismo aporte",
+      ganaProp ? mm(proyectado - bol.saldo) + " más que " + quien + (B.seguroDentro > 0 ? ", y con seguro de vida" : "")
+               : "Ahorro + seguro de vida por el mismo aporte",
+      '<table class="p-t"><tr class="hd"><td>Con los mismos ' + $(B.apvTotal) + ' al mes</td><td class="n">Rentabilidad real</td><td class="n">Saldo a los ' + ed.retiro + '</td>' +
+        (B.seguroDentro > 0 ? '<td class="n">Seguro de vida</td>' : "") + '</tr>' +
+      '<tr class="tot"><td><b>Nuestra propuesta</b></td><td class="n">' + pct(rEq, 2) + '</td><td class="n"><b>' + mm(proyectado) + '</b></td>' +
+        (B.seguroDentro > 0 ? '<td class="n">' + (capUf > 0 ? nf.format(capUf) + " UF" : "Incluido") + '</td>' : "") + '</tr>' +
+      '<tr><td>' + esc(nomAfp(afp[0].f)) + '</td><td class="n">' + pct(tasaNeta(afp[0].f) / 100, 2) + '</td><td class="n">' + mm(bol.saldo) + '</td>' +
+        (B.seguroDentro > 0 ? '<td class="n">No</td>' : "") + '</tr></table>' +
+      '<p class="p-txt">' + (B.seguroDentro > 0
+        ? (ganaProp ? "La propuesta junta más y además te protege: "
+                    : "Con el mismo aporte, " + quien + " juntaría " + mm(bol.saldo - proyectado) + " más, pero sin seguro de vida. ") +
+          "De tus " + $(B.apvTotal) + " al mes, " + $(B.seguroDentro) + " van a tu seguro de vida" + (capUf > 0 ? " (" + nf.format(capUf) + " UF de capital asegurado)" : "") + " y " + $(B.aporte) + " a tu ahorro. "
+        : "") +
+      'Se compara con el <b>Fondo ' + FONDO_EQUIV[mB.perfil] + '</b>, el de riesgo parecido a la propuesta' + (ganaB ? "" : ", y las dos suman el bono del Estado") +
+      '. AFP: promedio de los últimos 5 años (<span class="nw">' + fechaCorta(AFP_DATOS.desde) + '</span> a <span class="nw">' + fechaCorta(AFP_DATOS.hasta) +
+      '</span>), datos de la Superintendencia de Pensiones, después de la comisión de APV.</p>');
     // 6. Seguro de vida
     if (B.seguroDentro > 0) {
       I += pagina("Protección", "Tu seguro de vida",
@@ -2230,7 +2257,7 @@
       ganaB: ganaB, rebajaMes: rebajaMes, ahorroB: ahorroB, bonoA: bonoA,
       costoReal: ganaB ? B.apvTotal - rebajaMes : B.apvTotal,
       perfil: mB.perfil, mezcla: mB.mezcla.map(function (m) { var c = {}; for (var k in m) c[k] = m[k]; c.base = base(m); return c; }),
-      proyectado: proyectado, rEq: rEq, aportado: aportado, afp: afp, costo: costo,
+      proyectado: proyectado, rEq: rEq, aportado: aportado, aAhorro: aAhorro, aSeguro: aSeguro, cmp: cmp, costo: costo,
       n: n, ed: ed, plazo: plazo, tramoTxt: tramoTxt
     };
     var multi = OPCIONES.length >= 2;
@@ -2260,8 +2287,8 @@
       '<div class="resumen-acc"><button type="button" class="siguiente" id="btnCopiar">Copiar resumen</button>' +
         '<button type="button" class="siguiente sec" id="btnPdf">Descargar PDF</button><span class="ok" id="copiado"></span></div>' +
       '<div class="divider"></div>' +
-      '<span class="lbl">Saldo año a año, en millones de pesos — propuesta vs ' + nomAfpGraf(afp[0].f).replace("Rentabilidad ", "") + '</span>' +
-      grafico(mB, afp, n, costo, ed) ;
+      '<span class="lbl">Saldo año a año, en millones de pesos — propuesta vs ' + quien + ' con el mismo aporte</span>' +
+      grafico(cmp, ed);
     el.bdResumen.querySelector("#btnCopiar").addEventListener("click", copiarResumen);
     el.bdResumen.querySelector("#btnPdf").addEventListener("click", descargarPdf);
     var bG = el.bdResumen.querySelector("#btnGuardarOp"), bB = el.bdResumen.querySelector("#btnBorrarOps");
@@ -2303,13 +2330,13 @@
     OPCIONES.forEach(function (o, i) {
       L.push("");
       L.push("OPCIÓN " + (i + 1) + (i === rec ? " (RECOMENDADA)" : "") + " — " + $(o.total) + " al mes · perfil " + PERFIL_SING[o.perfil]);
-      if (o.seguro > 0) L.push("· " + $(o.ahorro) + " se ahorra y " + $(o.seguro) + " es la prima del seguro de vida (no se acumula)");
+      if (o.seguro > 0) L.push("· Aportas " + mm(o.aportado) + ": " + mm(o.aAhorro) + " a tu ahorro y " + mm(o.aSeguro) + " a tu seguro de vida");
       L.push(o.ganaB
         ? "· Pagas " + $(o.rebajaMes) + " menos de impuesto al mes (régimen B): te cuesta " + $(o.costoReal) + " al mes"
-        : "· El Estado agrega " + $(o.bonoA) + " al año a tu fondo (régimen A)");
+        : "· El Estado agrega " + $(o.bonoA) + " al año a tu fondo (régimen A, 15% de tu aporte)");
       o.mezcla.forEach(function (m) { L.push("· " + Math.round(m.peso * 100) + "% " + m.nom + ": " + m.base); });
       L.push("· Saldo proyectado: " + mm(o.proyectado) + " (rinde en promedio " + pct(o.rEq, 2) + " real al año), pensión estimada de " + pensionTxt(o.proyectado, true));
-      L.push("· Con el mismo aporte en " + o.afp[0].f.nom + ": " + mm(o.afp[0].saldo));
+      L.push("· Con los mismos " + $(o.total) + " al mes en " + nomAfp(o.cmp.afp[0].f).replace(/^Tu /, "tu ") + ": " + mm(o.cmp.afp[0].bolsillo.saldo) + (o.seguro > 0 ? ", sin seguro de vida" : ""));
     });
     L.push("");
     if (capUf > 0 || cober) {
@@ -2349,6 +2376,7 @@
       '<table class="p-t p-comp"><tr class="hd"><td></td>' + cols + '</tr>' +
       fila("Aporte mensual", function (o) { return $(o.total); }) +
       fila("Ahorro que se acumula", function (o) { return $(o.ahorro); }) +
+      fila("Aportas en total", function (o) { return mm(o.aportado) + (o.seguro > 0 ? '<small class="p-sub">' + mm(o.aSeguro) + ' al seguro</small>' : ""); }) +
       (OPCIONES.some(function (o) { return o.ganaB; }) ? fila("Menos impuesto al mes", function (o) { return o.ganaB ? $(o.rebajaMes) : "—"; }) : "") +
       (OPCIONES.some(function (o) { return !o.ganaB; }) ? fila("Bono del Estado al año", function (o) { return o.ganaB ? "—" : $(o.bonoA); }) : "") +
       fila("<b>Costo real al mes</b>", function (o) { return "<b>" + $(o.costoReal) + "</b>"; }, "tot") +
@@ -2357,7 +2385,7 @@
       fila("Rentabilidad promedio", function (o) { return pct(o.rEq, 2) + " real"; }) +
       fila("<b>Saldo a los " + o0.ed.retiro + "</b>", function (o) { return "<b>" + mm(o.proyectado) + "</b>"; }, "tot") +
       fila("Pensión estimada al mes", function (o) { return pensionTxt(o.proyectado); }) +
-      fila("Mismo aporte en la AFP", function (o) { return mm(o.afp[0].saldo) + '<small class="p-sub">' + esc(o.afp[0].f.nom) + '</small>'; }) +
+      fila("Mismo bolsillo en tu AFP", function (o) { return mm(o.cmp.afp[0].bolsillo.saldo) + '<small class="p-sub">' + esc(nomAfp(o.cmp.afp[0].f).replace("Tu AFP ", "")) + (o.seguro > 0 ? ", sin seguro" : "") + '</small>'; }) +
       '</table><p class="p-txt">Pensión: ' + pensionMetodo() + '. AFP: mismo perfil de riesgo, promedio de los últimos 5 años, después de la comisión de APV.</p>');
     // 3. Una página por opción
     OPCIONES.forEach(function (o, i) {
@@ -2366,7 +2394,7 @@
         o.mezcla.map(function (m) {
           return '<tr><td>' + esc(m.nom) + '</td><td class="n">' + Math.round(m.peso * 100) + '%</td><td class="b">' + esc(m.base) + '</td></tr>';
         }).join("") + '</table>' +
-        grafico({ mezcla: o.mezcla }, o.afp, o.n, o.costo, o.ed, 900, { aporte: o.ahorro, esporadico: o.esporadico }), "p-op");
+        grafico(o.cmp, o.ed, 900), "p-op");
     });
     // 4. Seguro
     if (o0.seguro > 0) {
@@ -2405,24 +2433,26 @@
 
   /* Gráfico de líneas en SVG, sin librerías: una sola escala, saldo en millones. */
   var GRAF = null;
-  function grafico(mB, afp, n, costo, ed, anchoFijo, Bx) {
-    var B = Bx || ultimoB;
-    var ptsProp = saldoPorAnio(B.aporte, mB.mezcla, costo, n, B.esporadico);
-    var rProp = tasaEquivalente(B.aporte, n, B.esporadico, ptsProp[ptsProp.length - 1]);
-    var series = [{ nom: "Rentabilidad propuesta " + pct(rProp, 2), cls: "prop", pts: ptsProp }];
-    afp.forEach(function (x, i) {
-      series.push({ nom: nomAfpGraf(x.f) + " " + pct(tasaNeta(x.f) / 100, 2), op: GRIS_AFP[i * 3],
-                    pts: saldoPorAnio(B.aporte, [{ id: x.f.id, tasa: tasaNeta(x.f), peso: 1 }], 0, n, B.esporadico) });
-    });
+  /* Las dos líneas son las mismas cifras de las tarjetas y la tabla: la propuesta y la AFP del
+     titular con el mismo bolsillo (salen de comparacion()). Cada una dice qué es, con qué
+     rentabilidad, y termina con su monto. */
+  function grafico(cmp, ed, anchoFijo) {
+    var n = cmp.n, serie = function (l) { return saldoPorAnio(l.aporte, l.mezcla, l.costo, n, cmp.esporadico); };
+    var rProp = tasaEquivalente(cmp.prop.aporte, n, cmp.esporadico, cmp.prop.saldo), af = cmp.afp[0];
+    var series = [
+      { nom: "Nuestra propuesta, " + pct(rProp, 2) + " real anual" + (cmp.seguro > 0 ? ", ahorro + seguro de vida" : ""), cls: "prop", pts: serie(cmp.prop) },
+      { nom: nomAfp(af.f) + ", " + pct(tasaNeta(af.f) / 100, 2) + " real anual, mismo bolsillo", op: 1, pts: serie(af.bolsillo) }
+    ];
     // Se dibuja al ancho real de la tarjeta para que el texto de los ejes no se achique en celular.
     var W = anchoFijo || Math.max(300, Math.min(640, (el.bdResumen.clientWidth || 640) - 32));
-    var H = Math.round(Math.max(220, W * 0.42)), mL = 34, mR = 72, mT = 12, mB_ = 26;
+    var H = Math.round(Math.max(220, W * 0.42)), mL = 34, mR = 78, mT = 12, mB_ = 26;
     var nP = series[0].pts.length, max = 0;
     series.forEach(function (s) { s.pts.forEach(function (v) { if (v > max) max = v; }); });
     var paso = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].map(function (x) { return x * 1e6; })
       .find(function (x) { return max / x <= 5; }) || 1e9;
     var techo = Math.ceil(max / paso) * paso || paso;
-    var X = function (k) { return mL + (W - mL - mR) * k / Math.max(1, nP - 1); };
+    // El último punto va en el plazo real (12,5 años, por ejemplo), no en el año entero siguiente.
+    var X = function (k) { return mL + (W - mL - mR) * Math.min(k, n) / Math.max(n, 1e-9); };
     var Y = function (v) { return mT + (H - mT - mB_) * (1 - v / techo); };
     var g = "";
     for (var v = 0; v <= techo + 1; v += paso) {
@@ -2438,8 +2468,11 @@
       var d = s.pts.map(function (v, k) { return (k ? "L" : "M") + X(k).toFixed(1) + " " + Y(v).toFixed(1); }).join("");
       g += '<path class="lin ' + (s.cls || "") + '" d="' + d + '"' + (s.cls ? "" : ' style="stroke: var(--ink-3); opacity:' + s.op + '"') + '/>';
     });
-    var fin = series[0].pts[nP - 1];
-    g += '<text class="lbl-prop" x="' + (W - mR + 6) + '" y="' + (Y(fin) + 4) + '">Propuesta</text>';
+    // Monto final al extremo de cada línea; si quedan muy juntos, se separan para que no se monten.
+    var yP = Y(series[0].pts[nP - 1]) + 4, yA = Y(series[1].pts[nP - 1]) + 4;
+    if (Math.abs(yP - yA) < 14) { var medio = (yP + yA) / 2, arriba = yP <= yA ? -7 : 7; yP = medio + arriba; yA = medio - arriba; }
+    g += '<text class="lbl-prop" x="' + (W - mR + 6) + '" y="' + yP + '">' + mm(series[0].pts[nP - 1]) + '</text>';
+    g += '<text class="lbl-afp" x="' + (W - mR + 6) + '" y="' + yA + '">' + mm(series[1].pts[nP - 1]) + '</text>';
     var ley = '<div class="leyenda"><span><i style="background: var(--teal); height:4px"></i>' + series[0].nom + '</span>' +
       series.slice(1).map(function (s) { return '<span><i style="background: var(--ink-3); opacity:' + s.op + '"></i>' + s.nom + '</span>'; }).join("") + '</div>';
     // En el informe impreso el gráfico va quieto: sin cruz, sin zona de hover, sin tooltip.
@@ -2450,7 +2483,9 @@
 
     return ley + '<div class="graf" id="graf"><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Saldo acumulado por edad: propuesta y fondos de la AFP">' + g +
       '</svg><div class="tip" id="grafTip" hidden></div></div>' +
-      '<p class="note">Edad en el eje horizontal. Mismo aporte en todas las líneas, en pesos de hoy. Pasa el mouse para ver los montos de cada año.</p>';
+      '<p class="note">Edad en el eje horizontal, en pesos de hoy. Las dos líneas usan el mismo aporte de ' + $(cmp.total) + ' al mes' +
+      (cmp.seguro > 0 ? '; en la propuesta, ' + $(cmp.seguro) + ' van al seguro de vida' : '') +
+      (cmp.ganaB ? '' : '; ambas suman el bono del Estado') + '. Pasa el mouse para ver los montos de cada año.</p>';
   }
 
   function activarGrafico() {
