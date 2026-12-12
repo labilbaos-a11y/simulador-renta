@@ -1489,7 +1489,7 @@
     var aSin = anual(sin, honAnual, 0, regimen, p, 0);
 
     var rebaja = Math.max(0, (aSin.impuestoTotal - a.impuestoTotal) / 12);
-    var bono = regimen === "A" ? Math.min(0.15 * (apvTotal * 12 + esporadico), 6 * UTM) / 12 : 0;
+    var bono = regimen === "A" ? bonoAnual(apvTotal, esporadico) / 12 : 0;
     // El esporádico se prorratea solo para que el cuadro mensual sea comparable.
     var desembolso = apvTotal + seguroFuera + esporadico / 12;
 
@@ -1535,7 +1535,7 @@
     pintarLiquidacion(A, B, hayProp, p);
     pintarCosto(A, B, hayProp);
     pintarBonos(A, B, hayProp, p);
-    pintarProyeccion(A, B, hayProp);
+    pintarProyeccion(A, B, hayProp, p);
     pintarAfp(B, hayProp, p);
     pintarResumen(A, B, hayProp, p);
     pintarRegimen(A, B, hayProp, p);
@@ -1739,7 +1739,7 @@
 
   /* Proyección al retiro. Las tasas son históricas de los últimos 5 años —salvo el
      garantizado, que es contractual— y eso queda dicho en la propia tarjeta. */
-  function pintarProyeccion(A, B, hayProp) {
+  function pintarProyeccion(A, B, hayProp, p) {
     var ed = edades();
     if (!ed || ed.error) {
       el.hdProy.textContent = "sin fecha";
@@ -1753,15 +1753,22 @@
     var mA = leerMezcla("fondoHoy", "pctHoy", "fondoHoy2", "tasaHoy");
     var mB = leerProp();
     var costo = dec(el.costoProd);
-    // Solo el aporte se acumula: la prima del seguro compra cobertura, no capital.
-    var accA = acumular(A.aporte, mA.mezcla, 0, n, A.esporadico);
-    var accB = hayProp ? acumular(B.aporte, mB.mezcla, costo, n, B.esporadico) : { total: 0, partes: [] };
+    /* Solo el ahorro se acumula: la prima del seguro compra cobertura, no capital. Con el bono del
+       régimen A, que entra al fondo: hoy, si el APV actual está en el A; en la propuesta, con el mismo
+       régimen y la misma cuenta que el resumen y el PDF (comparacion()), para que el saldo sea el mismo. */
+    var bonoHoy = A.bono * 12;
+    var accA = acumular(A.aporte + A.bono, mA.mezcla, 0, n, A.esporadico);
+    var ganaB = hayProp ? beneficio(B, p).ganaB : true;
+    var aporteB = hayProp && mB.mezcla.length ? comparacion(B, mB, n, costo, ganaB).prop.aporte : B.aporte;
+    var bonoProp = aporteB - B.aporte;
+    var accB = hayProp ? acumular(aporteB, mB.mezcla, costo, n, B.esporadico) : { total: 0, partes: [] };
     var saldoA = accA.total, saldoB = accB.total;
     // La distribución parte vacía: hasta que se elijan fondos, la propuesta no tiene saldo que mostrar.
     var sinFondos = hayProp && B.aporte > 0 && !mB.mezcla.length;
     var mesesN = Math.round(n * 12), anios = Math.floor(mesesN / 12);
-    var puestoA = A.aporte * mesesN + A.esporadico * anios;
-    var puestoB = B.aporte * mesesN + B.esporadico * anios;
+    // Lo que sale del bolsillo, incluida la prima del seguro: la misma cifra que "Aportas" del resumen.
+    var puestoA = A.apvTotal * mesesN + A.esporadico * anios;
+    var puestoB = B.apvTotal * mesesN + B.esporadico * anios;
     var d = function (v) { return hayProp ? v : null; };
 
     var h = encabezado(hayProp) + "<tbody>";
@@ -1773,10 +1780,13 @@
     }
     h += filaComp("Fondo", etiquetaMezcla(mA), d(etiquetaMezcla(mB)), { cls: "txt" });
     h += filaComp("Rentabilidad real usada", tasas(mA.mezcla, 0), d(tasas(mB.mezcla, costo)), { sub: true, cls: "txt" });
-    h += filaComp("Aporte mensual", $(A.aporte), d($(B.aporte)), { sub: true, cls: "rule" });
+    h += filaComp("Aporte mensual", $(A.apvTotal), d($(B.apvTotal)), { sub: true, cls: "rule" });
+    if (B.seguroDentro > 0) h += filaComp("Se ahorra al mes", $(A.aporte), d($(B.aporte) + " (" + $(B.seguroDentro) + " al seguro)"), { sub: true });
+    if (bonoHoy > 0 || bonoProp > 0) h += filaComp("Bono del Estado (régimen A)", bonoHoy > 0 ? $(bonoHoy) + " al año" : "—",
+      d(bonoProp > 0 ? $(bonoProp * 12) + " al año" : "—"), { sub: true });
     h += filaComp("Años hasta los " + ed.retiro, n.toFixed(1).replace(".", ",") + " años",
       d(n.toFixed(1).replace(".", ",") + " años"), { sub: true });
-    h += filaComp("Total que habrá aportado", $(puestoA), d($(puestoB)), { sub: true });
+    h += filaComp("Total que sale del bolsillo", $(puestoA), d($(puestoB)), { sub: true });
     /* Si alguna situación mezcla fondos, se muestra cuánto acumula cada parte: el
        garantizado va en UF a tasa fija y no se puede leer junto con el resto. */
     h += filaComp("<b>Saldo al retiro</b>", "<b>" + $(saldoA) + "</b>",
@@ -1803,6 +1813,7 @@
         ? ' La excepción son los <b>fondos garantizados de MetLife</b>: su tasa es contractual, no proyección.'
         : ' Ninguno de los fondos comparados aquí garantiza su tasa.') +
       '</div>' +
+      (bonoHoy > 0 || bonoProp > 0 ? '<p class="note">El saldo al retiro incluye el bono del Estado del régimen A: 15% de lo que se aporta al APV, con tope de 6 UTM al año.</p>' : "") +
       (costo > 0 ? '<p class="note">La columna propuesta va neta del ' + pct(costo / 100, 1) + ' anual de costo del producto.</p>' : "");
   }
 
@@ -2040,9 +2051,9 @@
      · AFP, mismo ahorro: solo la parte que en la propuesta se ahorra.
      En el régimen A cada alternativa suma su bono del Estado: 15% de lo que se deposita en APV, con
      tope de 6 UTM al año. La prima va dentro del APV, así que en la propuesta la base es el aporte total. */
-  function bonoAnual(depositoMes) { return Math.min(0.15 * depositoMes * 12, 6 * UTM); }
+  function bonoAnual(depositoMes, esporadico) { return Math.min(0.15 * (depositoMes * 12 + (esporadico || 0)), 6 * UTM); }
   function comparacion(B, mB, n, costo, ganaB) {
-    var bono = function (dep) { return ganaB ? 0 : bonoAnual(dep) / 12; };
+    var bono = function (dep) { return ganaB ? 0 : bonoAnual(dep, B.esporadico) / 12; };
     var linea = function (aporte, mezcla, c) {
       return { aporte: aporte, mezcla: mezcla, costo: c, saldo: acumular(aporte, mezcla, c, n, B.esporadico).total };
     };
@@ -2059,7 +2070,7 @@
   // Régimen que conviene: el mismo criterio que la tarjeta «Régimen recomendado».
   function beneficio(B, p) {
     var conB = escenario(B.m.bruto, B.aporte, B.seguroDentro, B.seguroFuera, B.esporadico, "B", 0, p);
-    var rebajaMes = conB.rebaja, ahorroB = rebajaMes * 12, bonoA = bonoAnual(B.apvTotal);
+    var rebajaMes = conB.rebaja, ahorroB = rebajaMes * 12, bonoA = bonoAnual(B.apvTotal, B.esporadico);
     return { rebajaMes: rebajaMes, ahorroB: ahorroB, bonoA: bonoA, ganaB: ahorroB >= bonoA };
   }
   // "Tu AFP Provida Fondo A" o "Promedio AFP Fondo A".
